@@ -1,7 +1,21 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static int extraire_ip(const char *ligne, char *ip){
+struct IP {
+    char ip[16];     // "255.255.255.255" = 15 caractères + \0
+    int compteur;
+};
+
+struct Liste {
+    struct IP *data;
+    int taille;      // nombre d'IP déjà notées
+    int capacite;    // places disponibles avant realloc
+};
+
+
+
+static int extraire_ip(const char *ligne, char *ip){ 
     if(ligne == 0 || ip ==0){
         return -1;
     }
@@ -10,20 +24,76 @@ static int extraire_ip(const char *ligne, char *ip){
         return 0;
     }
 
-    const char *p = strstr(ligne, "from");//trouve " from " dans la ligne et mets l'adresse dans un pointeur "p"
-    if(strstr(ligne,"NULL")== NULL){
+
+    const char *p = strstr(ligne,"from ");
+    if(p == NULL){
         return 0;
     }
 
-    //lis l'IP juste après " from " (donc à p + 6)
-    sscanf(p + 6 , "%15[0-9.]" , ip);//le 15 = taille de ip(16) -1 , %15[0-9.] veut dire : jusqu'à 15 caractères parmi les chiffres et le point
-    if(sscanf ==1){//si on lis qu'elle que chose on renvoie 1
-        return 1;
+    
+    
+
+    const char *n = sscanf(p , "%15[0-9]" , ip);
+    if(n == 1){
+        return -1;
     }else{
         return 0;
     }
-    
 }
+
+
+//on cherche une ip dans la liste
+static int chercher(struct  Liste *l,const char *ip)
+{
+    if(l == NULL || ip == NULL){
+        return -1;
+    }
+    for(int i = 0 ; i < l->taille ; i++){
+        if (strcmp(l->data[i].ip , ip)== 0){
+            return i;
+        }
+    }
+    return -1;
+}
+
+// on ajoute une echec pour cette ip
+static int ajouter_echec(struct Liste *l, const char *ip)
+{
+    // -1 signale un argument invalide.
+    if (l == NULL || ip == NULL) {
+        return -1;
+    }
+
+    // Si l'IP est déjà présente, on compte ce nouvel échec.
+    int i = chercher(l, ip);
+    if (i >= 0) {
+        l->data[i].compteur++;
+        return 0;
+    }
+
+    // Si le tableau est plein, on double sa capacité (ou on l'initialise).
+    if (l->taille == l->capacite) {
+        int nouvelle_capacite = (l->capacite == 0) ? 4 : l->capacite * 2;
+        // realloc peut déplacer le tableau ; garder l'ancien pointeur si ça échoue.
+        struct IP *tmp = realloc(l->data, nouvelle_capacite * sizeof *tmp);
+        if (tmp == NULL) {
+            return -1;
+        }
+
+        l->data = tmp;
+        l->capacite = nouvelle_capacite;
+    }
+
+    // Nouvelle IP : l'ajouter à la première case libre et démarrer son compteur à 1.
+    snprintf(l->data[l->taille].ip, sizeof l->data[l->taille].ip, "%s", ip);
+    l->data[l->taille].compteur = 1;
+    l->taille++;
+
+    // 0 signale que l'ajout ou la mise à jour a réussi.
+    return 0;
+}
+
+
 
 
 int main(void){
@@ -45,6 +115,7 @@ int main(void){
         }
     }
     
+
 
     fclose(f);
     return 0;
