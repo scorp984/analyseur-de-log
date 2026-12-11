@@ -6,7 +6,8 @@
 
 struct IP {
     char ip[16];     // "255.255.255.255" = 15 caractères + \0
-    int compteur;
+    int compteur;// compteur d'échecs pour cette IP
+    int succes; // compteur de succès pour cette IP
 };
 
 struct Liste {
@@ -97,6 +98,46 @@ static int ajouter_echec(struct Liste *l, const char *ip)
     // Copie l'IP dans la case libre, sans dépasser la taille du tableau (16 octets).
     snprintf(l->data[l->taille].ip, sizeof l->data[l->taille].ip, "%s", ip);
     l->data[l->taille].compteur = 1;
+    l->data[l->taille].succes = 0;
+    l->taille++;
+
+    // 0 signale que l'ajout ou la mise à jour a réussi.
+    return 0;
+}
+
+
+static int ajouter_succes(struct Liste *l, const char *ip)
+{
+    // -1 signale un argument invalide.
+    if (l == NULL || ip == NULL) {
+        return -1;
+    }
+
+    // Compte aussi les connexions réussies de cette IP.
+    int i = chercher(l, ip);
+    if (i >= 0) {
+        l->data[i].succes++;
+        return 0;
+    }
+
+    // Si le tableau est plein, on double sa capacité (ou on l'initialise).
+    if (l->taille == l->capacite) {
+        int nouvelle_capacite = (l->capacite == 0) ? 4 : l->capacite * 2;
+        // realloc peut déplacer le tableau ; garder l'ancien pointeur si ça échoue.
+        struct IP *tmp = realloc(l->data, nouvelle_capacite * sizeof *tmp);
+        if (tmp == NULL) {
+            return -1;
+        }
+
+        l->data = tmp;
+        l->capacite = nouvelle_capacite;
+    }
+
+    // Nouvelle IP : aucun échec et un succès.
+    // Copie l'IP dans la case libre, sans dépasser la taille du tableau (16 octets).
+    snprintf(l->data[l->taille].ip, sizeof l->data[l->taille].ip, "%s", ip);
+    l->data[l->taille].compteur = 0;
+    l->data[l->taille].succes = 1;
     l->taille++;
 
     // 0 signale que l'ajout ou la mise à jour a réussi.
@@ -135,28 +176,47 @@ static int analyser_ligne(const char *ligne, struct Evenement *ev){
     ev->ip[0] = '\0';
 
 
-    //ici je determine le type d'événement : échec ou succès
-    if(strstr(ligne ,"Failed password")){
+    // Les événements Windows 4625 utilisent des champs différents des logs SSH.
+    if (strstr(ligne, "EventID=4625") != NULL) {
         ev ->type = EV_ECHEC;
-    }else if(strstr(ligne , "Accepted password")){
+        const char *u = strstr(ligne, "AccountName=");
+        const char *p = strstr(ligne, "SourceNetworkAddress=");
+        if (u == NULL || p == NULL) {
+            ev->type = EV_AUCUN;
+            return 0;
+        }
+        u += strlen("AccountName=");
+        p += strlen("SourceNetworkAddress=");
+        if (sscanf(u, "%31[^;]", ev->user) != 1 ||
+            sscanf(p, "%15[0-9.]", ev->ip) != 1) {
+            ev->type = EV_AUCUN;
+            return 0;
+        }
+        return 1;
+    }
+
+    // Détermine le type d'événement SSH.
+    if (strstr(ligne, "Failed password") != NULL) {
+        ev->type = EV_ECHEC;
+    } else if (strstr(ligne, "Accepted password") != NULL) {
         ev ->type = EV_SUCCES;
     }else{
         return 0;
     }
 
-     // ici je cherche " for " et j'avance juste après, le user est là
-    const char *u = strstr(ligne , "for");
+     // Cherche le nom d'utilisateur après " for ".
+    const char *u = strstr(ligne, " for ");
     if(u == NULL){
         ev-> type = EV_AUCUN;
         return 0;
     }
 
-    u += strlen("for");// on avance le pointeur pour ne pas inclure "for" dans la lecture
+    u += strlen(" for ");
 
 
-     // ici je gère le cas "invalid user admin" : je saute les 2 mots en trop
-    if(strncmp(u , "invalid user" , strlen("invalid user")) == 0){// si c'est le cas, on avance le pointeur pour ne pas inclure "invalid user" dans la lecture
-        u += strlen("invalid user"); 
+    // Ignore "invalid user" pour ne garder que le nom de compte.
+    if (strncmp(u, "invalid user ", strlen("invalid user ")) == 0) {
+        u += strlen("invalid user ");
     }
 
 
@@ -235,15 +295,27 @@ int main(int argc, char *argv[]){
     while (fgets(ligne , sizeof(ligne) , out) !=NULL)
     {
         if(analyser_ligne(ligne, &ev) == 1){// si la ligne est un événement valide
+            
+            printf("%s : utilisateur %s, IP %s\n",
+                   ev.type == EV_ECHEC ? "ECHEC" : "SUCCES",// affiche le type d'événement, l'utilisateur et l'IP
+                   ev.user, ev.ip);// affiche le type d'événement, l'utilisateur et l'IP
+
             if(ev.type == EV_ECHEC){// si c'est un échec, on ajoute l'IP à la liste
                 if(ajouter_echec(&liste , ev.ip) == -1){// si l'ajout échoue, on affiche un message d'erreur et on libère la mémoire
-                    fprintf(stderr, "Erreur: impossible d'ajouter l'IP %s\n", ev.ip);// on libère la mémoire allouée pour le tableau dynamique
+                    fprintf(stderr, "Erreur: impossible d'ajouter l'IP %s\n", ev.ip);
                     fclose(out);// on ferme le fichier
                     free(liste.data);// on libère la mémoire allouée pour le tableau dynamique
                     return 1;
                 }
-                printf("echec depuis %s\n", ev.ip);// on affiche l'IP de l'échec
             }
+            else if(ev.type == EV_SUCCES){// si c'est un succès, on ajoute l'IP à la liste
+                    if(ajouter_succes(&liste , ev.ip) == -1){// si l'ajout échoue, on affiche un message d'erreur et on libère la mémoire
+                        fprintf(stderr, "Erreur: impossible d'ajouter l'IP %s\n", ev.ip);
+                        fclose(out);// on ferme le fichier
+                        free(liste.data);// on libère la mémoire allouée pour le tableau dynamique
+                        return 1;
+                    }
+                }
         }
     }
     
@@ -251,10 +323,12 @@ int main(int argc, char *argv[]){
     qsort(liste.data, liste.taille, sizeof(struct IP), comparer);
 
 
-    // Affiche les IP dont le nombre d'échecs est supérieur ou égal au seuil
+    // Affiche toutes les IP et indique celles qui dépassent le seuil.
     for(int i = 0 ; i < liste.taille ; i++){
+        printf("%s : %d echec(s), %d succes\n",
+               liste.data[i].ip, liste.data[i].compteur, liste.data[i].succes);
         if(liste.data[i].compteur >= seuil){
-            printf("%s : %d\n", liste.data[i].ip , liste.data[i].compteur);
+            printf("  seuil atteint (%d)\n", seuil);
         }
     }
 
