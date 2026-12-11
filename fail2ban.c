@@ -15,6 +15,14 @@ struct Liste {
     int capacite;    // places disponibles avant realloc
 };
 
+enum Type{EV_AUCUN, EV_ECHEC, EV_SUCCES};// type d'événement : aucun, échec ou succès
+
+struct Evenement {
+    enum Type type;
+    char user[32];// ici je range le nom d'utilisateur
+    char ip[16]; // ici je range l'IP
+};
+
 
 
 static int extraire_ip(const char *ligne, char *ip){ 
@@ -100,7 +108,12 @@ static int comparer(const void *a, const void *b){
     const struct IP *x = (const struct IP *)a;
     const struct IP *y = (const struct IP *)b;
 
-    if(x ->compteur < y->compteur){
+    // Compare les compteurs pour trier par ordre décroissant.
+    if(x->compteur > y->compteur){
+        return -1;  
+    }
+
+    if(x->compteur < y->compteur){
         return 1;
     }
     return 0;
@@ -108,12 +121,77 @@ static int comparer(const void *a, const void *b){
 
 
 
+
+
+static int analyser_ligne(const char *ligne, struct Evenement *ev){
+    
+    
+    if(ligne == NULL || ev == NULL){
+        return -1;
+    }
+
+    ev->type = EV_AUCUN;
+    ev->user[0] = '\0';
+    ev->ip[0] = '\0';
+
+
+    //ici je determine le type d'événement : échec ou succès
+    if(strstr(ligne ,"Failed password")){
+        ev ->type = EV_ECHEC;
+    }else if(strstr(ligne , "Accepted password")){
+        ev ->type = EV_SUCCES;
+    }else{
+        return 0;
+    }
+
+     // ici je cherche " for " et j'avance juste après, le user est là
+    const char *u = strstr(ligne , "for");
+    if(u == NULL){
+        ev-> type = EV_AUCUN;
+        return 0;
+    }
+
+    u += strlen("for");// on avance le pointeur pour ne pas inclure "for" dans la lecture
+
+
+     // ici je gère le cas "invalid user admin" : je saute les 2 mots en trop
+    if(strncmp(u , "invalid user" , strlen("invalid user")) == 0){// si c'est le cas, on avance le pointeur pour ne pas inclure "invalid user" dans la lecture
+        u += strlen("invalid user"); 
+    }
+
+
+     // ici je lis le user, max 31 caractères pour user[32]
+    if(sscanf(u, "%31s", ev->user) != 1){
+        ev->type = EV_AUCUN;
+        return 0;
+    }
+
+
+    // ici je cherche " from " et j'avance juste après, l'IP est là
+    const char *p = strstr(ligne, " from ");
+    if(p == NULL){
+        ev->type = EV_AUCUN;
+        return 0;
+    }
+    p += strlen(" from ");
+
+    // ici je lis l'IP, max 15 caractères pour ip[16]
+    if(sscanf(p, "%15[0-9.]", ev->ip) != 1){
+        ev->type = EV_AUCUN;
+        return 0;
+    }
+
+    // tout a été lu : la ligne est un événement valide
+    return 1; // succès
+}
+
+
 int main(int argc, char *argv[]){
 
     // argc compte les arguments, y compris le nom du programme : il faut au moins un argument fourni.
     if(argc <2){
         // Affiche la syntaxe attendue ; argv[0] est le nom du programme.
-        fprintf(stderr, "Usage: %s <fichier_log>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <seuil>\n", argv[0]);
         // Arrête le programme avec un code d'erreur.
         return 1;
     }
@@ -150,22 +228,36 @@ int main(int argc, char *argv[]){
     char ligne[200]; // ici je range une ligne lue
     char ip[16];  //ici je range l'IP extraite
 
+    
+    struct Evenement ev; // ici je range l'événement extrait de la ligne
 
+    // Lecture du fichier ligne par ligne
     while (fgets(ligne , sizeof(ligne) , out) !=NULL)
     {
-        if(extraire_ip(ligne , ip)== 1){
-            printf("echec depuis %s\n", ip);
+        if(analyser_ligne(ligne, &ev) == 1){// si la ligne est un événement valide
+            if(ev.type == EV_ECHEC){// si c'est un échec, on ajoute l'IP à la liste
+                if(ajouter_echec(&liste , ev.ip) == -1){// si l'ajout échoue, on affiche un message d'erreur et on libère la mémoire
+                    fprintf(stderr, "Erreur: impossible d'ajouter l'IP %s\n", ev.ip);// on libère la mémoire allouée pour le tableau dynamique
+                    fclose(out);// on ferme le fichier
+                    free(liste.data);// on libère la mémoire allouée pour le tableau dynamique
+                    return 1;
+                }
+                printf("echec depuis %s\n", ev.ip);// on affiche l'IP de l'échec
+            }
         }
     }
     
+    // Trie la liste des IP par nombre d'échecs décroissant
     qsort(liste.data, liste.taille, sizeof(struct IP), comparer);
 
 
+    // Affiche les IP dont le nombre d'échecs est supérieur ou égal au seuil
     for(int i = 0 ; i < liste.taille ; i++){
         if(liste.data[i].compteur >= seuil){
             printf("%s : %d\n", liste.data[i].ip , liste.data[i].compteur);
         }
     }
+
 
     free(liste.data);// libère la mémoire allouée pour le tableau dynamique
 
