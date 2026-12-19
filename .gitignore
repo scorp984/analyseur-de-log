@@ -56,3 +56,7 @@ dkms.conf
 
 #fichier de logs
 *.log
+
+# fichiers de sauvegarde
+*.bak
+*.txt
