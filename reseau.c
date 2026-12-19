@@ -38,6 +38,12 @@ int main(void) {
         return 1;
     }
 
+    FILE *sortie = fopen("auth.log", "a");// ouverture du fichier auth.log en mode ajout
+    if (sortie == NULL) {
+        fprintf(stderr, "Erreur: impossible d'ouvrir auth.log\n");
+        return 1;
+    }
+
     printf("j'attends ...");
     fflush(stdout);// ici je force l'affichage tout de suite
 
@@ -63,6 +69,8 @@ int main(void) {
                 if (buf[i] == '\n') {
                     ligne[len] = '\0';
                     printf("ligne recue : %s\n", ligne);
+                    fprintf(sortie, "%s\n", ligne);
+                    fflush(sortie);
                     len = 0;
                 } else if (len < (int)sizeof(ligne) - 1) {
                     ligne[len++] = buf[i];
@@ -76,6 +84,8 @@ int main(void) {
         } else if (len > 0) {
             ligne[len] = '\0';
             printf("ligne recue : %s\n", ligne);
+            fprintf(sortie, "%s\n", ligne);
+            fflush(sortie);
         }
 
         printf("Client deconnecte\n");
@@ -83,6 +93,7 @@ int main(void) {
     }
 
     closesocket(serveur);
+    fclose(sortie);
     WSACleanup();
     return 0;
 }
